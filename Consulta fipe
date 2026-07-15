@@ -1,0 +1,111 @@
+' VBA para consultar Placa na APIBrasil de forma gratuita e trazer dados + FIPE
+' Inclui pausa de 12 segundos entre chamadas para respeitar o limite grátis de 5/min.
+
+#If VBA7 Then
+    Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+#Else
+    Private Declare Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+#End If
+
+Sub ConsultarFipeEChassi()
+    Dim http As Object
+    Dim url As String
+    Dim deviceToken As String
+    Dim bearerToken As String
+    Dim placa As String
+    Dim jsonBody As String
+    Dim response As String
+    Dim lastRow As Long
+    Dim i As Long
+    
+    ' ==========================================
+    ' INSIRA AQUI AS SUAS CHAVES DA APIBRASIL
+    ' ==========================================
+    deviceToken = "SEU_DEVICE_TOKEN_AQUI"
+    bearerToken = "SEU_BEARER_TOKEN_AQUI"
+    ' ==========================================
+    
+    ' Definindo a última linha preenchida na coluna A (Placas)
+    lastRow = Cells(Rows.Count, "A").End(xlUp).Row
+    
+    If lastRow < 2 Then
+        MsgBox "Insira as placas na coluna A (a partir da linha 2).", vbExclamation, "Planilha Vazia"
+        Exit Sub
+    End If
+    
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    url = "https://gateway.apibrasil.io/api/v2/vehicles/dados"
+    
+    For i = 2 To lastRow
+        placa = Trim(Cells(i, 1).Value)
+        
+        ' Limpa a placa de hífens caso existam (ex: ABC-1234 vira ABC1234)
+        placa = Replace(placa, "-", "")
+        
+        If placa <> "" Then
+            ' Monta o JSON da requisição
+            jsonBody = "{""placa"": """ & placa & """}"
+            
+            On Error Resume Next
+            http.Open "POST", url, False
+            http.setRequestHeader "Content-Type", "application/json"
+            http.setRequestHeader "DeviceToken", deviceToken
+            http.setRequestHeader "Authorization", "Bearer " & bearerToken
+            
+            http.send jsonBody
+            response = http.responseText
+            On Error GoTo 0
+            
+            ' Se o retorno for sucesso
+            If http.Status = 200 Then
+                ' Preenche os campos extraindo de forma simples do JSON retornado
+                Cells(i, 2).Value = ExtrairDoJson(response, """chassi"":")
+                Cells(i, 3).Value = ExtrairDoJson(response, """marca"":")
+                Cells(i, 4).Value = ExtrairDoJson(response, """modelo"":")
+                Cells(i, 5).Value = ExtrairDoJson(response, """anoModelo"":")
+                Cells(i, 6).Value = ExtrairDoJson(response, """preco"":") ' Ou o valor de preço fipe correspondente
+            Else
+                Cells(i, 2).Value = "Erro: " & http.Status
+            End If
+            
+            ' Aguarda 12 segundos para não estourar o limite de 5 consultas por minuto do plano grátis
+            If i < lastRow Then
+                Sleep 12000
+            End If
+        End If
+    Next i
+    
+    MsgBox "Consulta finalizada com sucesso!", vbInformation, "Fim do Processo"
+End Sub
+
+' Função auxiliar simples para extrair dados do JSON sem precisar de bibliotecas pesadas de parser
+Function ExtrairDoJson(ByVal json As String, ByVal chave As String) As String
+    Dim posChave As Long
+    Dim posInicio As Long
+    Dim posFim As Long
+    Dim temp As String
+    
+    posChave = InStr(1, json, chave, vbTextCompare)
+    If posChave > 0 Then
+        posInicio = posChave + Len(chave)
+        ' Pula espaços, aspas ou dois-pontos
+        Do While Mid(json, posInicio, 1) = " " Or Mid(json, posInicio, 1) = ":" Or Mid(json, posInicio, 1) = """"
+            posInicio = posInicio + 1
+        Loop
+        
+        ' Identifica o caractere delimitador final (aspas se for texto, ou vírgula se for número)
+        If Mid(json, posInicio - 1, 1) = """" Then
+            posFim = InStr(posInicio, json, """")
+        Else
+            posFim = InStr(posInicio, json, ",")
+            If posFim = 0 Then posFim = InStr(posInicio, json, "}")
+        End If
+        
+        If posFim > posInicio Then
+            temp = Mid(json, posInicio, posFim - posInicio)
+            ExtrairDoJson = Trim(temp)
+        End If
+    Else
+        ExtrairDoJson = ""
+    End If
+End Function
